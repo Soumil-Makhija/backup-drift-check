@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "backup-drift-check"
+version = "0.1.0"
+description = "Local SHA-256 folder snapshots and deterministic backup drift reports"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+authors = [{name = "Soumil Makhija"}]
+dependencies = []
+
+[project.scripts]
+backup-drift-check = "backup_drift_check.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["backup_drift_check*"]
