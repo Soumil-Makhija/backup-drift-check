@@ -150,7 +150,10 @@ def snapshot(root: str | Path, excludes: Iterable[str] = ()) -> dict:
                     path = Path(child.path)
                     relative = path.relative_to(base).as_posix()
                     _path(relative)
-                    info = child.stat(follow_symlinks=False)
+                    # Windows DirEntry.stat() omits inode/device identity. A
+                    # fresh path stat is comparable with the opened file's
+                    # fstat, and avoids relying on cached directory metadata.
+                    info = path.stat(follow_symlinks=False)
                     if stat.S_ISLNK(info.st_mode) or _reparse(info):
                         raise DriftError("Links/reparse points are unsupported: " + ascii(relative))
                     if stat.S_ISDIR(info.st_mode):

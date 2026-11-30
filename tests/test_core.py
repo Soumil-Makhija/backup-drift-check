@@ -1,10 +1,12 @@
 import copy
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from backup_drift_check.core import (
     DriftError,
@@ -71,6 +73,38 @@ class TreeTests(unittest.TestCase):
             [e["path"] for e in snapshot(self.root)["entries"]],
             [".git", ".git/HEAD", ".hidden"],
         )
+
+    def test_hashes_files_when_directory_listing_has_reduced_identity_metadata(self):
+        # Windows DirEntry.stat can omit identity fields that os.stat/fstat
+        # populate. A healthy file must not be mistaken for a replaced file.
+        (self.root / "data.txt").write_bytes(b"hello")
+        real_scandir = os.scandir
+
+        class ReducedStat:
+            st_ino = st_dev = st_nlink = 0
+
+            def __init__(self, original):
+                self.original = original
+
+            def __getattr__(self, name):
+                return getattr(self.original, name)
+
+        class ReducedEntry:
+            def __init__(self, original):
+                self.original = original
+                self.name = original.name
+                self.path = original.path
+
+            def stat(self, **kwargs):
+                return ReducedStat(self.original.stat(**kwargs))
+
+        @contextmanager
+        def reduced_scandir(path):
+            with real_scandir(path) as children:
+                yield (ReducedEntry(child) for child in children)
+
+        with patch("backup_drift_check.core.os.scandir", reduced_scandir):
+            self.assertEqual(snapshot(self.root), manifest([file_entry("data.txt")]))
 
     def test_same_size_edit_with_preserved_timestamp_is_content_change(self):
         target = self.root / "document.txt"
