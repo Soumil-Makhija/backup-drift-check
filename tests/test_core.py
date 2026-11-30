@@ -39,6 +39,15 @@ def directory_entry(path):
     return {"path": path, "kind": "directory"}
 
 
+class StatWithCTime:
+    def __init__(self, original, offset):
+        self.original = original
+        self.st_ctime_ns = original.st_ctime_ns + offset
+
+    def __getattr__(self, name):
+        return getattr(self.original, name)
+
+
 class TreeTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -105,6 +114,32 @@ class TreeTests(unittest.TestCase):
 
         with patch("backup_drift_check.core.os.scandir", reduced_scandir):
             self.assertEqual(snapshot(self.root), manifest([file_entry("data.txt")]))
+
+    def test_path_and_descriptor_ctime_semantics_can_differ(self):
+        # CPython on Windows can return birthtime from path stat and change
+        # time from fstat. Stable descriptor metadata still permits hashing.
+        (self.root / "data.txt").write_bytes(b"hello")
+        real_fstat = os.fstat
+
+        def descriptor_stat(fd):
+            return StatWithCTime(real_fstat(fd), 1000000000)
+
+        with patch("backup_drift_check.core.os.fstat", descriptor_stat):
+            self.assertEqual(snapshot(self.root), manifest([file_entry("data.txt")]))
+
+    def test_descriptor_ctime_change_during_hash_is_still_rejected(self):
+        (self.root / "data.txt").write_bytes(b"hello")
+        real_fstat = os.fstat
+        observations = 0
+
+        def changing_descriptor_stat(fd):
+            nonlocal observations
+            observations += 1
+            return StatWithCTime(real_fstat(fd), observations * 1000000000)
+
+        with patch("backup_drift_check.core.os.fstat", changing_descriptor_stat):
+            with self.assertRaises(DriftError):
+                snapshot(self.root)
 
     def test_same_size_edit_with_preserved_timestamp_is_content_change(self):
         target = self.root / "document.txt"

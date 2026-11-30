@@ -99,9 +99,9 @@ def load_manifest(path: str | Path) -> dict:
         raise DriftError("Cannot read manifest: " + ascii(str(exc))) from exc
 
 
-def _signature(info: os.stat_result) -> tuple:
-    return (info.st_dev, info.st_ino, info.st_mode, info.st_size,
-            info.st_mtime_ns, info.st_ctime_ns)
+def _signature(info: os.stat_result, *, include_ctime: bool = True) -> tuple:
+    fields = (info.st_dev, info.st_ino, info.st_mode, info.st_size, info.st_mtime_ns)
+    return fields + (info.st_ctime_ns,) if include_ctime else fields
 
 
 def _reparse(info: os.stat_result) -> bool:
@@ -115,7 +115,11 @@ def _hash_file(path: Path, expected: os.stat_result) -> dict:
     # symlink race on platforms that provide it; this is not a traversal sandbox.
     with os.fdopen(os.open(path, flags), "rb") as stream:
         before = os.fstat(stream.fileno())
-        if not stat.S_ISREG(before.st_mode) or _signature(before) != _signature(expected):
+        # On Windows, stat() and fstat() can disagree on whether ctime means
+        # creation or metadata-change time. Compare ctime only within one API.
+        if (not stat.S_ISREG(before.st_mode)
+                or _signature(before, include_ctime=False)
+                != _signature(expected, include_ctime=False)):
             raise DriftError("Entry changed while scanning: " + ascii(str(path)))
         digest = hashlib.sha256()
         total = 0
@@ -124,7 +128,7 @@ def _hash_file(path: Path, expected: os.stat_result) -> dict:
             total += len(chunk)
         if total != before.st_size or _signature(os.fstat(stream.fileno())) != _signature(before):
             raise DriftError("File changed while hashing: " + ascii(str(path)))
-    if _signature(path.stat(follow_symlinks=False)) != _signature(before):
+    if _signature(path.stat(follow_symlinks=False)) != _signature(expected):
         raise DriftError("Entry changed after hashing: " + ascii(str(path)))
     return {"kind": "file", "size": total, "sha256": digest.hexdigest()}
 
